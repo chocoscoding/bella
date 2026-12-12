@@ -1,7 +1,7 @@
 import { getMenu, priceCart } from './menu.service.js';
 import { upsertCustomer } from './customer.service.js';
 import { createCheckoutSession, redirectUrlsFor } from './checkout.service.js';
-import { getPayment, findCheckoutPayment, refundCharge } from './payment.service.js';
+import { getPayment, findCheckoutPayment, paymentMatchesOrder, refundCharge } from './payment.service.js';
 import { labelPaidOrder } from './kitchen.service.js';
 import { pickupWindow, formatDay, formatTime } from './hours.service.js';
 import { orderStore, newRef } from './store.service.js';
@@ -148,15 +148,44 @@ export async function getOrderForGuest(ref: string): Promise<PublicOrder> {
   return toPublicOrder(current);
 }
 
+/**
+ * Finds the order a Clover payment belongs to when the webhook carries no
+ * checkout session id we know (Clover has been sending events without one).
+ * Looks the payment up in each brand's merchant, then matches it against that
+ * brand's orders still awaiting payment.
+ */
+async function orderForPayment(paymentId: string): Promise<Order | null> {
+  const waiting = (await orderStore.list()).filter((o) => o.status === 'awaiting_payment');
+  for (const brandId of new Set(waiting.map((o) => o.brand))) {
+    const brand = getBrand(brandId);
+    const payment = await getPayment(brand, paymentId).catch(() => null);
+    if (!payment || payment.result !== 'SUCCESS') continue;
+    for (const order of waiting.filter((o) => o.brand === brandId)) {
+      if (await paymentMatchesOrder(brand, payment, order).catch(() => false)) {
+        log.info(`[${order.ref}] webhook matched by payment`, { brand: brand.id, payment: paymentId });
+        return order;
+      }
+    }
+  }
+  return null;
+}
+
 /** Applies a Hosted Checkout webhook event. Unknown sessions are ignored. */
 export async function handleCheckoutEvent(event: CheckoutWebhookEvent): Promise<boolean> {
   if (event.type !== 'PAYMENT') {
     log.info('webhook ignored', { type: event.type, status: event.status });
     return false;
   }
-  const order = await orderStore.find((o) => o.checkout.sessionId === event.data);
+  const order =
+    (event.data ? await orderStore.find((o) => o.checkout.sessionId === event.data) : null) ??
+    (event.status === 'APPROVED' && event.id ? await orderForPayment(event.id) : null);
   if (!order) {
-    log.warn('webhook for an unknown checkout session', { status: event.status, session: event.data, payment: event.id });
+    log.warn('webhook for an unknown checkout session', {
+      status: event.status,
+      session: event.data,
+      payment: event.id,
+      fields: Object.keys(event).join(','),
+    });
     return false;
   }
   log.info(`[${order.ref}] webhook ${event.status}`, { brand: order.brand, payment: event.id });

@@ -138,6 +138,12 @@
 .ord-lines .ord-stepper button svg { width: 14px; height: 14px; }
 .ord-lines .ord-stepper span { min-width: 20px; font-size: 14px; }
 .ord-lines li { padding: 12px 0; }
+.ord-lines li.has-issue { padding-left: 12px; border-left: 3px solid var(--ord-error); }
+.ord-line-issue { display: flex; gap: 6px; align-items: flex-start; color: var(--ord-error); font-weight: 600; font-size: 14px; line-height: 1.4; }
+.ord-line-issue svg { flex: none; margin-top: 2px; }
+.ord-line-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.ord-btn-sm { min-height: 36px; padding: 6px 14px; font-size: 14px; }
+.ord-btn:disabled { opacity: .55; }
 
 .ord-btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 12px 22px; border-radius: 999px; font-weight: 700; text-decoration: none; border: 2px solid var(--ord-ink); transition: transform .15s, background .15s; }
 .ord-btn:hover:not(:disabled) { transform: translateY(-1px); }

@@ -57,8 +57,16 @@ export type Order = {
 export type CartLine = { itemId: string; quantity: number; modifierIds: string[]; note: string };
 export type Customer = { firstName: string; lastName: string; email: string; phone: string };
 
+/** Why a cart line can't be ordered as it is (from a 422 on quote or order). */
+export type CartProblemCode = "item_unavailable" | "sold_out" | "option_unavailable" | "choose_options";
+export type CartProblem = { index: number; itemId: string; code: CartProblemCode; message: string; modifierIds?: string[] };
+
 export class ApiError extends Error {
-  constructor(message: string, public itemId?: string) {
+  constructor(
+    message: string,
+    public itemId?: string,
+    public problems: CartProblem[] = [],
+  ) {
     super(message);
   }
 }
@@ -74,7 +82,11 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError("We can’t reach our ordering system right now. Please try again, or give us a call.");
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(data.error || "Something went wrong. Please try again.", data.itemId);
+  if (!res.ok) throw new ApiError(
+      data.error || "Something went wrong. Please try again.",
+      data.itemId,
+      Array.isArray(data.problems) ? data.problems : [],
+    );
   return data as T;
 }
 

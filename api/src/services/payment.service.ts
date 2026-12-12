@@ -18,22 +18,39 @@ export async function findCheckoutPayment(brand: Brand, order: Order, claimed: S
   const since = Date.parse(order.checkout.createdTime) - 60_000;
   const filter = encodeURIComponent(`createdTime>=${since}`);
   const { elements = [] } = await api.get<CloverList<CloverPayment>>(`/payments?filter=${filter}&expand=order&limit=50`);
-  const want = order.lines.map((l) => `${l.unitPrice}x${l.quantity}`).sort().join();
   for (const p of elements) {
-    if (p.result !== 'SUCCESS' || claimed.has(p.id) || !p.order?.id) continue;
-    if (p.amount - (p.tipAmount || 0) !== order.totals.total) continue;
-    const lines = await api.all<CloverLineItem>(`/orders/${p.order.id}/line_items`);
-    if (lines.some((l) => l.note?.includes(order.ref))) return p;
-    const counts = new Map<number, Map<string, number>>();
-    for (const l of lines) {
-      const byName = counts.get(l.price) ?? new Map<string, number>();
-      byName.set(l.name, (byName.get(l.name) ?? 0) + 1);
-      counts.set(l.price, byName);
-    }
-    const have = [...counts].flatMap(([price, byName]) => [...byName.values()].map((n) => `${price}x${n}`)).sort().join();
-    if (want === have) return p;
+    if (p.result !== 'SUCCESS' || claimed.has(p.id)) continue;
+    if (await paymentMatchesOrder(brand, p, order)) return p;
   }
   return null;
+}
+
+/** Cents Clover's charged amount may differ from our total (tax rounding). */
+const AMOUNT_TOLERANCE_CENTS = 5;
+
+/**
+ * True when a Clover payment is the one for our order: about the same amount
+ * (before tip), and its Clover order carries our reference in a line-item note
+ * or has exactly our lines.
+ */
+export async function paymentMatchesOrder(brand: Brand, payment: CloverPayment, order: Order): Promise<boolean> {
+  if (!payment.order?.id) return false;
+  // Clover computes tax itself, so its amount can differ from ours by a few cents
+  // (older orders were priced with per-line tax rounding). Our reference in a
+  // line note is proof on its own; the amount only narrows the line-shape fallback.
+  const amountGap = Math.abs(payment.amount - (payment.tipAmount || 0) - order.totals.total);
+  if (amountGap > AMOUNT_TOLERANCE_CENTS) return false;
+  const lines = await rest(brand).all<CloverLineItem>(`/orders/${payment.order.id}/line_items`);
+  if (lines.some((l) => l.note?.includes(order.ref))) return true;
+  const want = order.lines.map((l) => `${l.unitPrice}x${l.quantity}`).sort().join();
+  const counts = new Map<number, Map<string, number>>();
+  for (const l of lines) {
+    const byName = counts.get(l.price) ?? new Map<string, number>();
+    byName.set(l.name, (byName.get(l.name) ?? 0) + 1);
+    counts.set(l.price, byName);
+  }
+  const have = [...counts].flatMap(([price, byName]) => [...byName.values()].map((n) => `${price}x${n}`)).sort().join();
+  return want === have;
 }
 
 /** Ecommerce API view of an order (status, amounts, charges). */

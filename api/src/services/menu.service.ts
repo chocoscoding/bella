@@ -123,31 +123,71 @@ async function buildMenu(brand: Brand): Promise<Menu> {
   return { brand: brand.id, sections, items: menuItems, updatedAt: new Date().toISOString() };
 }
 
-const cartError = (message: string, itemId?: string) => new AppError(422, message, itemId ? { itemId } : undefined);
+/**
+ * Tax the way Clover charges it: once per tax rate, on the subtotal of the
+ * lines that carry that rate, rounded half up. Summing per-line rounded tax
+ * drifts a cent or two above Clover's amount on larger carts, which then
+ * fails to match the payment (orders BC-6ER88Y, BC-UFB5PS, BC-RCK45Z).
+ */
+export function orderTax(lines: Pick<PricedLine, 'lineTotal' | 'taxRates'>[]): number {
+  const byRate = new Map<string, { rate: number; taxable: number }>();
+  for (const line of lines)
+    for (const t of line.taxRates) {
+      const key = t.id || `${t.name}:${t.rate}`;
+      const entry = byRate.get(key) ?? { rate: t.rate, taxable: 0 };
+      entry.taxable += line.lineTotal;
+      byRate.set(key, entry);
+    }
+  return [...byRate.values()].reduce((sum, { rate, taxable }) => sum + Math.round((taxable * rate) / 10_000_000), 0);
+}
+
+/** Why a bag line can't be ordered as it is. The site uses `code` to offer the fix. */
+export type CartProblemCode = 'item_unavailable' | 'sold_out' | 'option_unavailable' | 'choose_options';
+
+export interface CartProblem {
+  /** Position of the line in the request's `items`. */
+  index: number;
+  itemId: string;
+  code: CartProblemCode;
+  message: string;
+  /** For option_unavailable: the option ids the menu no longer offers. */
+  modifierIds?: string[];
+}
+
+class LineProblem extends Error {
+  constructor(public code: CartProblemCode, message: string, public modifierIds?: string[]) {
+    super(message);
+  }
+}
 
 /**
  * Prices a cart against the live menu. Never trusts client prices.
  * Shape checks (types, quantity range, note length) happen in the validator;
  * this enforces the menu rules: item exists, in stock, valid options.
+ * Every line is checked, and all problems are returned together in one 422
+ * (`problems`, plus `code`/`itemId` of the first for older clients).
  */
 export function priceCart(menu: Menu, cartItems: CartItemInput[]): PricedCart {
   const byId = new Map(menu.items.map((i) => [i.id, i]));
-  const lines = cartItems.map((entry): PricedLine => {
+  const problems: CartProblem[] = [];
+
+  const priceLine = (entry: CartItemInput): PricedLine => {
     const item = byId.get(entry.itemId);
-    if (!item) throw cartError('An item in your bag is no longer on the menu.', entry.itemId);
-    if (!item.available) throw cartError(`${item.name} is sold out right now.`, item.id);
+    if (!item) throw new LineProblem('item_unavailable', 'An item in your cart is no longer on the menu. Please remove it.');
+    if (!item.available) throw new LineProblem('sold_out', `${item.name} is sold out right now. Please remove it.`);
     const chosen = new Set(entry.modifierIds || []);
+    const offered = new Set(item.modifierGroups.flatMap((g) => g.options.map((o) => o.id)));
+    const stale = [...chosen].filter((id) => !offered.has(id));
+    if (stale.length)
+      throw new LineProblem('option_unavailable', `An option you picked for ${item.name} isn’t available anymore. Please choose again.`, stale);
     const modifiers: PricedModifier[] = [];
     for (const group of item.modifierGroups) {
       const picks = group.options.filter((o) => chosen.has(o.id));
-      if (picks.length < group.min) throw cartError(`Choose ${group.name.toLowerCase()} for ${item.name}.`, item.id);
-      if (group.max && picks.length > group.max) throw cartError(`Choose up to ${group.max} for ${group.name.toLowerCase()}.`, item.id);
-      for (const p of picks) {
-        modifiers.push({ ...p, groupName: group.name });
-        chosen.delete(p.id);
-      }
+      if (picks.length < group.min) throw new LineProblem('choose_options', `Choose ${group.name.toLowerCase()} for ${item.name}.`);
+      if (group.max && picks.length > group.max)
+        throw new LineProblem('choose_options', `Choose up to ${group.max} for ${group.name.toLowerCase()} on ${item.name}.`);
+      for (const p of picks) modifiers.push({ ...p, groupName: group.name });
     }
-    if (chosen.size) throw cartError(`An option for ${item.name} is no longer available.`, item.id);
     const unitPrice = item.price + modifiers.reduce((s, m) => s + m.price, 0);
     const lineTotal = unitPrice * entry.quantity;
     const rate = item.taxRates.reduce((s, t) => s + t.rate, 0);
@@ -162,8 +202,24 @@ export function priceCart(menu: Menu, cartItems: CartItemInput[]): PricedCart {
       tax: Math.round((lineTotal * rate) / 10_000_000),
       taxRates: item.taxRates,
     };
+  };
+
+  const lines: PricedLine[] = [];
+  cartItems.forEach((entry, index) => {
+    try {
+      lines.push(priceLine(entry));
+    } catch (err) {
+      if (!(err instanceof LineProblem)) throw err;
+      problems.push({ index, itemId: entry.itemId, code: err.code, message: err.message, ...(err.modifierIds && { modifierIds: err.modifierIds }) });
+    }
   });
+  if (problems.length) {
+    const [first] = problems as [CartProblem];
+    const message = problems.length === 1 ? first.message : `${problems.length} items in your cart need a quick look before you can order.`;
+    throw new AppError(422, message, { code: first.code, itemId: first.itemId, problems });
+  }
+
   const subtotal = lines.reduce((s, l) => s + l.lineTotal, 0);
-  const tax = lines.reduce((s, l) => s + l.tax, 0);
+  const tax = orderTax(lines);
   return { lines, subtotal, tax, total: subtotal + tax };
 }

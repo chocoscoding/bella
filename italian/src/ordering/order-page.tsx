@@ -1,9 +1,9 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Minus, Plus, ShoppingBag, X, Clock, MapPin, Phone, ArrowLeft, Lock, Search, LayoutGrid } from "lucide-react";
+import { Minus, Plus, ShoppingBag, X, Clock, MapPin, Phone, ArrowLeft, Lock, Search, LayoutGrid, AlertCircle } from "lucide-react";
 import { api, money, ApiError, type Menu, type MenuItem, type MenuSection, type StoreInfo, type Quote } from "./api";
-import { BagProvider, useBag } from "./cart";
+import { BagProvider, useBag, type BagLine } from "./cart";
 import { brandCopy } from "./brand";
 
 /** Fallback pause notice if the API doesn't send one (it normally does, from ORDERING_PAUSED_MESSAGE). */
@@ -22,6 +22,8 @@ function OrderApp({ cancelledRef }: { cancelledRef?: string }) {
   const [info, setInfo] = useState<StoreInfo | null>(null);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<MenuItem | null>(null);
+  /** The cart line being re-chosen ("Choose again"), when the dialog edits instead of adds. */
+  const [editing, setEditing] = useState<BagLine | null>(null);
   const [bagOpen, setBagOpen] = useState(false);
   const [active, setActive] = useState("");
   const [query, setQuery] = useState("");
@@ -71,7 +73,22 @@ function OrderApp({ cancelledRef }: { cancelledRef?: string }) {
   }, [bagOpen]);
   /** Every dish opens its card, so the guest can pick options and add special instructions. */
   function choose(item: MenuItem) {
+    setEditing(null);
     setSelected(item);
+  }
+  /** Reopens a cart line's dish with its still-available choices, to fix it in place. */
+  function edit(line: BagLine) {
+    const item = items.get(line.itemId);
+    if (!item) return;
+    setEditing(line);
+    setSelected(item);
+  }
+  /** The API found the cart out of date: reload the menu so options and stock match what it checks. */
+  function refreshMenu() {
+    api
+      .menu()
+      .then(setMenu)
+      .catch(() => {});
   }
   function select(id: string) {
     setActive(id);
@@ -181,7 +198,7 @@ function OrderApp({ cancelledRef }: { cancelledRef?: string }) {
             </main>
             {bagOpen && <div className="ord-scrim" onClick={() => setBagOpen(false)} aria-hidden="true" />}
             <aside className={`ord-bag ${bagOpen ? "is-open" : ""}`} aria-label="Your cart" inert={!bagOpen}>
-              <BagPanel info={info} onClose={() => setBagOpen(false)} />
+              <BagPanel info={info} onClose={() => setBagOpen(false)} onEdit={edit} onStale={refreshMenu} />
             </aside>
           </div>
           {bag.count > 0 && !bagOpen && (
@@ -189,7 +206,14 @@ function OrderApp({ cancelledRef }: { cancelledRef?: string }) {
               <BagIcon count={bag.count} /> View cart · {bag.count} · {money(bag.subtotal)}
             </button>
           )}
-          <ItemDialog item={selected} onClose={() => setSelected(null)} />
+          <ItemDialog
+            item={selected}
+            editing={editing}
+            onClose={() => {
+              setSelected(null);
+              setEditing(null);
+            }}
+          />
           <SectionPicker open={pickerOpen} onClose={() => setPickerOpen(false)}>
             <div className="ord-sheet-grid">
               {sections.map((s) => (
@@ -359,7 +383,7 @@ function ItemCard({ item, index, onSelect }: { item: MenuItem; index: number; on
   );
 }
 
-function ItemDialog({ item, onClose }: { item: MenuItem | null; onClose: () => void }) {
+function ItemDialog({ item, editing, onClose }: { item: MenuItem | null; editing: BagLine | null; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const bag = useBag();
   const [picked, setPicked] = useState<string[]>([]);
@@ -370,13 +394,23 @@ function ItemDialog({ item, onClose }: { item: MenuItem | null; onClose: () => v
 
   useEffect(() => {
     if (!item) return;
-    setPicked(item.modifierGroups.filter((g) => g.min === 1 && g.max === 1).map((g) => g.options[0]?.id).filter(Boolean));
-    setQuantity(1);
-    setTried(false);
-    setNote("");
-    setNoteOpen(false);
-    ref.current?.showModal();
-  }, [item]);
+    if (editing) {
+      // Keep the guest's choices the menu still offers; anything gone has to be picked again.
+      const offered = new Set(item.modifierGroups.flatMap((g) => g.options.map((o) => o.id)));
+      setPicked(editing.modifierIds.filter((id) => offered.has(id)));
+      setQuantity(editing.quantity);
+      setTried(true);
+      setNote(editing.note);
+      setNoteOpen(!!editing.note);
+    } else {
+      setPicked(item.modifierGroups.filter((g) => g.min === 1 && g.max === 1).map((g) => g.options[0]?.id).filter(Boolean));
+      setQuantity(1);
+      setTried(false);
+      setNote("");
+      setNoteOpen(false);
+    }
+    if (!ref.current?.open) ref.current?.showModal();
+  }, [item, editing]);
 
   if (!item) return <dialog ref={ref} className="ord-dialog" />;
 
@@ -407,7 +441,8 @@ function ItemDialog({ item, onClose }: { item: MenuItem | null; onClose: () => v
           e.preventDefault();
           setTried(true);
           if (missing.length) return;
-          bag.add(item, picked, quantity, note);
+          if (editing) bag.replace(editing.key, item, picked, quantity, note);
+          else bag.add(item, picked, quantity, note);
           close();
         }}
       >
@@ -464,7 +499,7 @@ function ItemDialog({ item, onClose }: { item: MenuItem | null; onClose: () => v
                   onChange={(e) => setNote(e.target.value)}
                   maxLength={140}
                   rows={2}
-                  autoFocus
+                  autoFocus={!editing}
                   placeholder="No onions, sauce on the side, extra crispy…"
                 />
                 <small className="ord-muted">{140 - note.length} characters left</small>
@@ -475,7 +510,7 @@ function ItemDialog({ item, onClose }: { item: MenuItem | null; onClose: () => v
         <div className="ord-dialog-foot">
           <Stepper value={quantity} onChange={setQuantity} label={item.name} min={1} />
           <button className="ord-btn ord-btn-primary" type="submit">
-            Add {quantity} to cart · {money(unit * quantity)}
+            {editing ? "Update cart" : `Add ${quantity} to cart`} · {money(unit * quantity)}
           </button>
         </div>
       </form>
@@ -504,7 +539,17 @@ const fields = [
   ["phone", "Mobile phone", "tel", "tel"],
 ] as const;
 
-function BagPanel({ info, onClose }: { info: StoreInfo | null; onClose: () => void }) {
+function BagPanel({
+  info,
+  onClose,
+  onEdit,
+  onStale,
+}: {
+  info: StoreInfo | null;
+  onClose: () => void;
+  onEdit: (line: BagLine) => void;
+  onStale: () => void;
+}) {
   const bag = useBag();
   const router = useRouter();
   const [step, setStep] = useState<"bag" | "details">("bag");
@@ -528,19 +573,46 @@ function BagPanel({ info, onClose }: { info: StoreInfo | null; onClose: () => vo
     if (info && !slot) setSlot(info.slots[0]?.at || "");
   }, [info, slot]);
 
+  const { flag, clearIssues, issues } = bag;
+  const needsAttention = bag.lines.filter((l) => issues[l.key]).length;
+
+  /**
+   * A 422 that names cart lines sends the guest back to the cart with those
+   * lines flagged and the menu reloaded; anything else shows as a message here.
+   */
+  const handleError = useCallback(
+    (err: unknown, sent: BagLine[]) => {
+      if (err instanceof ApiError && err.problems.length) {
+        flag(err.problems, sent);
+        onStale();
+        setError("");
+        setStep("bag");
+        return;
+      }
+      setError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");
+    },
+    [flag, onStale],
+  );
+
   // Server-priced totals (with tax) while the guest fills in details.
   useEffect(() => {
     if (step !== "details" || !bag.lines.length) return;
     let live = true;
+    const sent = bag.lines;
     setQuote(null);
+    setError("");
     api
-      .quote(bag.lines)
-      .then((q) => live && setQuote(q))
-      .catch((e) => live && setError(e.message));
+      .quote(sent)
+      .then((q) => {
+        if (!live) return;
+        setQuote(q);
+        clearIssues();
+      })
+      .catch((e) => live && handleError(e, sent));
     return () => {
       live = false;
     };
-  }, [step, bag.lines]);
+  }, [step, bag.lines, clearIssues, handleError]);
 
   useEffect(() => {
     if (!bag.lines.length) setStep("bag");
@@ -550,9 +622,10 @@ function BagPanel({ info, onClose }: { info: StoreInfo | null; onClose: () => vo
     e.preventDefault();
     setError("");
     setBusy(true);
+    const sent = bag.lines;
     try {
       const order = await api.placeOrder({
-        items: bag.lines.map(({ itemId, quantity, modifierIds, note }) => ({ itemId, quantity, modifierIds, note })),
+        items: sent.map(({ itemId, quantity, modifierIds, note }) => ({ itemId, quantity, modifierIds, note })),
         customer,
         pickup: when === "asap" ? { asap: true } : { at: slot },
         note,
@@ -563,7 +636,7 @@ function BagPanel({ info, onClose }: { info: StoreInfo | null; onClose: () => vo
       // The status page sends the guest on to Clover, so Back from Clover lands there.
       router.push(`/order/status?ref=${order.ref}&pay=1`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");
+      handleError(err, sent);
       setBusy(false);
     }
   }
@@ -598,18 +671,47 @@ function BagPanel({ info, onClose }: { info: StoreInfo | null; onClose: () => vo
     return (
       <div className="ord-bag-inner">
         {head}
+        {needsAttention > 0 && (
+          <p className="ord-error" role="alert">
+            {needsAttention === 1
+              ? "One item in your cart needs a quick look before you can order."
+              : `${needsAttention} items in your cart need a quick look before you can order.`}
+          </p>
+        )}
         <ul className="ord-lines">
-          {bag.lines.map((l) => (
-            <li key={l.key}>
-              <div>
-                <p className="ord-line-name">{l.name}</p>
-                {l.options.length > 0 && <p className="ord-line-meta">{l.options.join(", ")}</p>}
-                {l.note && <p className="ord-line-meta ord-line-note">Note: {l.note}</p>}
-                <Stepper value={l.quantity} onChange={(n) => bag.setQuantity(l.key, n)} label={l.name} />
-              </div>
-              <p className="ord-line-price">{money(l.unitPrice * l.quantity)}</p>
-            </li>
-          ))}
+          {bag.lines.map((l) => {
+            const issue = issues[l.key];
+            const canRechoose = issue && (issue.code === "option_unavailable" || issue.code === "choose_options");
+            return (
+              <li key={l.key} className={issue ? "has-issue" : undefined}>
+                <div>
+                  <p className="ord-line-name">{l.name}</p>
+                  {l.options.length > 0 && <p className="ord-line-meta">{l.options.join(", ")}</p>}
+                  {l.note && <p className="ord-line-meta ord-line-note">Note: {l.note}</p>}
+                  {issue && (
+                    <p className="ord-line-issue">
+                      <AlertCircle size={16} aria-hidden="true" /> {issue.message}
+                    </p>
+                  )}
+                  {issue ? (
+                    <div className="ord-line-actions">
+                      {canRechoose && (
+                        <button type="button" className="ord-btn ord-btn-primary ord-btn-sm" onClick={() => onEdit(l)}>
+                          Choose again
+                        </button>
+                      )}
+                      <button type="button" className="ord-btn ord-btn-sm" onClick={() => bag.remove(l.key)}>
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <Stepper value={l.quantity} onChange={(n) => bag.setQuantity(l.key, n)} label={l.name} />
+                  )}
+                </div>
+                <p className="ord-line-price">{money(l.unitPrice * l.quantity)}</p>
+              </li>
+            );
+          })}
         </ul>
         <label className="ord-field">
           <span>Note for the whole order (optional)</span>
@@ -638,7 +740,7 @@ function BagPanel({ info, onClose }: { info: StoreInfo | null; onClose: () => vo
             </a>
           </>
         ) : (
-          <button className="ord-btn ord-btn-primary ord-wide" onClick={() => setStep("details")}>
+          <button className="ord-btn ord-btn-primary ord-wide" onClick={() => setStep("details")} disabled={needsAttention > 0}>
             Continue to pickup details
           </button>
         )}

@@ -9,7 +9,13 @@ export function notFound(_req: Request, res: Response) {
 
 export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
   if (err instanceof AppError) {
-    log.warn(`rejected ${req.method} ${req.originalUrl.split('?')[0]}`, { status: err.status, reason: err.message, item: err.details?.itemId as string | undefined });
+    log.warn(`rejected ${req.method} ${req.originalUrl.split('?')[0]}`, {
+      status: err.status,
+      code: err.details?.code as string | undefined,
+      reason: err.message,
+      item: err.details?.itemId as string | undefined,
+      lines: Array.isArray(err.details?.problems) ? err.details.problems.length : undefined,
+    });
     return void res.status(err.status).json({ error: err.message, ...err.details });
   }
   if ((err as { type?: string }).type === 'entity.parse.failed') return void res.status(400).json({ error: 'Invalid JSON.' });

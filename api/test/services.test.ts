@@ -38,7 +38,50 @@ test('priceCart prices modifiers and Clover tax server-side', () => {
 test('priceCart enforces required and maximum options', () => {
   assert.throws(() => priceCart(menu, [{ itemId: 'TACOS', quantity: 1 }]), /Choose protein/);
   assert.throws(() => priceCart(menu, [{ itemId: 'TACOS', quantity: 1, modifierIds: ['CHK', 'G', 'J', 'C'] }]), /up to 2/);
-  assert.throws(() => priceCart(menu, [{ itemId: 'TACOS', quantity: 1, modifierIds: ['CHK', 'NOPE'] }]), /no longer available/);
+  assert.throws(() => priceCart(menu, [{ itemId: 'TACOS', quantity: 1, modifierIds: ['CHK', 'NOPE'] }]), /isn’t available anymore/);
+});
+
+test('cart tax matches Clover: one rounding per rate on the subtotal, not per line', async () => {
+  const { orderTax } = await import('../src/services/menu.service.js');
+  const rate = { id: 'ST', name: 'Sales Tax', rate: 887_500 }; // 8.875%
+  const line = (lineTotal: number) => ({ lineTotal, taxRates: [rate] });
+  // BC-6ER88Y: Clover charged $4.54 tax; per-line rounding gave $4.55.
+  assert.equal(orderTax([795, 1420, 1416, 1487].map(line)), 454);
+  // BC-UFB5PS: Clover $2.43, per-line $2.45.
+  assert.equal(orderTax([333, 333, 1282, 795].map(line)), 243);
+  // BC-RCK45Z: Clover $2.91, per-line $2.92.
+  assert.equal(orderTax([2769, 513].map(line)), 291);
+  // An untaxed line adds nothing.
+  assert.equal(orderTax([line(1000), { lineTotal: 500, taxRates: [] }]), 89);
+});
+
+test('priceCart reports every bad line with a code the site can act on', () => {
+  const cart = [
+    { itemId: 'TACOS', quantity: 1, modifierIds: ['CHK'] },
+    { itemId: 'TACOS', quantity: 1, modifierIds: ['CHK', 'OLD'] },
+    { itemId: 'GONE', quantity: 1 },
+    { itemId: 'NOPE', quantity: 1 },
+    { itemId: 'TACOS', quantity: 1 },
+  ];
+  assert.throws(
+    () => priceCart(menu, cart),
+    (e) => {
+      assert.ok(e instanceof AppError && e.status === 422);
+      assert.equal(e.details?.code, 'option_unavailable');
+      assert.equal(e.details?.itemId, 'TACOS');
+      assert.deepEqual(
+        (e.details?.problems as { index: number; code: string; modifierIds?: string[] }[]).map(({ index, code, modifierIds }) => ({ index, code, modifierIds })),
+        [
+          { index: 1, code: 'option_unavailable', modifierIds: ['OLD'] },
+          { index: 2, code: 'sold_out', modifierIds: undefined },
+          { index: 3, code: 'item_unavailable', modifierIds: undefined },
+          { index: 4, code: 'choose_options', modifierIds: undefined },
+        ],
+      );
+      assert.match(e.message, /4 items in your cart/);
+      return true;
+    },
+  );
 });
 
 test('priceCart rejects unknown and sold-out items with a 422', () => {
