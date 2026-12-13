@@ -108,7 +108,7 @@ export interface Order {
     redirects: boolean;
   };
   payment: OrderPayment | null;
-  kitchen?: { labeledAt: string; errors: string[] };
+  kitchen?: { labeledAt: string; errors: string[]; print?: { at: string; eventId?: string; state?: string; error?: string } };
   refund?: { id: string; amount: number; at: string };
 }
 

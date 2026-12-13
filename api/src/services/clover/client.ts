@@ -23,6 +23,7 @@ export async function cloverFetch<T>(url: string, { token, method = 'GET', body,
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/json',
+        'User-Agent': 'BellaCucinaOrdering / 1.0',
         ...(body !== undefined && { 'Content-Type': 'application/json' }),
         ...headers,
       },

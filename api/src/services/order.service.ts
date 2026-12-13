@@ -2,7 +2,7 @@ import { getMenu, priceCart } from './menu.service.js';
 import { upsertCustomer } from './customer.service.js';
 import { createCheckoutSession, redirectUrlsFor } from './checkout.service.js';
 import { getPayment, findCheckoutPayment, paymentMatchesOrder, refundCharge } from './payment.service.js';
-import { labelPaidOrder } from './kitchen.service.js';
+import { labelPaidOrder, printForKitchen } from './kitchen.service.js';
 import { pickupWindow, formatDay, formatTime } from './hours.service.js';
 import { orderStore, newRef } from './store.service.js';
 import { getBrand, orderingEnabled, orderingPausedMessage } from '../config/index.js';
@@ -110,6 +110,12 @@ export async function confirmPayment(brand: Brand, order: Order, paymentId: stri
     if (errors.length) log.warn(`[${order.ref}] kitchen labeling incomplete`, { brand: brand.id, errors: errors.join('; ') });
     else log.info(`[${order.ref}] labeled for the kitchen`, { brand: brand.id, cloverOrder: order.payment.cloverOrderId });
     order.kitchen = { labeledAt: new Date().toISOString(), errors };
+    await orderStore.save(order);
+    // Hosted Checkout orders don't print on their own; send the ticket once, after labeling so it shows the name and pickup time.
+    const print = await printForKitchen(brand, order.payment.cloverOrderId);
+    if (print.error) log.error(`[${order.ref}] kitchen ticket did not print`, { brand: brand.id, cloverOrder: order.payment.cloverOrderId, error: print.error });
+    else log.info(`[${order.ref}] kitchen ticket sent`, { brand: brand.id, printEvent: print.eventId, state: print.state });
+    order.kitchen.print = { at: new Date().toISOString(), ...print };
     await orderStore.save(order);
   }
   return order;

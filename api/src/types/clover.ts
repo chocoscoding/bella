@@ -72,6 +72,14 @@ export interface CloverCustomer {
   phoneNumbers?: CloverList<{ id: string; phoneNumber: string }>;
 }
 
+/** A print job from POST /print_event. Finished jobs are discarded by Clover. */
+export interface CloverPrintEvent {
+  id: string;
+  orderRef: { id: string };
+  deviceRef?: { id: string };
+  state: 'CREATED' | 'PRINTING' | 'FAILED' | 'DONE';
+}
+
 export interface CloverOrderType {
   id: string;
   label: string;

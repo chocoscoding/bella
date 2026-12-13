@@ -1,6 +1,6 @@
 import { rest } from './clover/client.js';
 import type { Brand } from '../types/brand.js';
-import type { CloverOrderType } from '../types/clover.js';
+import type { CloverOrderType, CloverPrintEvent } from '../types/clover.js';
 import type { Order } from '../types/order.js';
 
 const ORDER_TYPE_LABEL = 'Online Pickup';
@@ -48,4 +48,19 @@ export async function labelPaidOrder(brand: Brand, order: Order, cloverOrderId: 
   const errors: string[] = [];
   for (const step of steps) await step().catch((e: Error) => errors.push(e.message));
   return errors;
+}
+
+/**
+ * Sends the paid order to the kitchen: Clover prints it on the merchant's
+ * default firing device's order printer (or that device's own printer if it
+ * has none). Clover's REST API can't target a specific printer or route items
+ * by label. Returns the print event, or an error message; never throws.
+ */
+export async function printForKitchen(brand: Brand, cloverOrderId: string): Promise<{ eventId?: string; state?: string; error?: string }> {
+  try {
+    const event = await rest(brand).post<CloverPrintEvent>('/print_event', { orderRef: { id: cloverOrderId } });
+    return { eventId: event.id, state: event.state };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
 }

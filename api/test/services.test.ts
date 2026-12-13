@@ -146,3 +146,26 @@ test('staff-only POS modifiers are hidden from guests', async () => {
     assert.equal(isStaffModifier(guest), false, guest);
   }
 });
+
+test('printForKitchen sends the Clover order to print and reports failures without throwing', async () => {
+  const { printForKitchen } = await import('../src/services/kitchen.service.js');
+  const brand = brands.mexican;
+  const realFetch = globalThis.fetch;
+  const calls: { url: string; init: RequestInit }[] = [];
+  try {
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ id: 'PE1', orderRef: { id: 'ORD1' }, state: 'CREATED' }), { status: 200 });
+    }) as typeof fetch;
+    assert.deepEqual(await printForKitchen(brand, 'ORD1'), { eventId: 'PE1', state: 'CREATED' });
+    assert.match(calls[0].url, /\/v3\/merchants\/[^/]*\/print_event$/);
+    assert.equal(calls[0].init.method, 'POST');
+    assert.deepEqual(JSON.parse(String(calls[0].init.body)), { orderRef: { id: 'ORD1' } });
+
+    globalThis.fetch = (async () => new Response(JSON.stringify({ message: 'Unauthorized' }), { status: 401 })) as typeof fetch;
+    const failed = await printForKitchen(brand, 'ORD1');
+    assert.match(failed.error ?? '', /print_event failed \(401\)/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
