@@ -124,12 +124,17 @@ export interface CheckoutRedirectUrls {
   cancel: string;
 }
 
-/** Hosted Checkout webhook body. `id` is the payment id, `data` the checkout session id. */
+/**
+ * Hosted Checkout webhook body. `id` is the payment id. Clover sends the
+ * session as `checkoutSessionId` (seen in production, Dec 2026); older docs
+ * call it `data`, so both are read.
+ */
 export interface CheckoutWebhookEvent {
   type: 'PAYMENT' | string;
   status: 'APPROVED' | 'DECLINED' | string;
   id: string;
-  data: string;
+  checkoutSessionId?: string;
+  data?: string;
   merchantId?: string;
   message?: string;
   createdTime?: number;

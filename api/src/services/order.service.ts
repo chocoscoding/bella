@@ -176,13 +176,14 @@ export async function handleCheckoutEvent(event: CheckoutWebhookEvent): Promise<
     log.info('webhook ignored', { type: event.type, status: event.status });
     return false;
   }
+  const sessionId = event.checkoutSessionId || event.data;
   const order =
-    (event.data ? await orderStore.find((o) => o.checkout.sessionId === event.data) : null) ??
+    (sessionId ? await orderStore.find((o) => o.checkout.sessionId === sessionId) : null) ??
     (event.status === 'APPROVED' && event.id ? await orderForPayment(event.id) : null);
   if (!order) {
     log.warn('webhook for an unknown checkout session', {
       status: event.status,
-      session: event.data,
+      session: sessionId,
       payment: event.id,
       fields: Object.keys(event).join(','),
     });
