@@ -5,7 +5,7 @@ import { getPayment, findCheckoutPayment, paymentMatchesOrder, refundCharge } fr
 import { labelPaidOrder, printForKitchen } from './kitchen.service.js';
 import { pickupWindow, formatDay, formatTime } from './hours.service.js';
 import { orderStore, newRef } from './store.service.js';
-import { getBrand, orderingEnabled, orderingPausedMessage } from '../config/index.js';
+import { checkoutLinksItems, getBrand, orderingEnabled, orderingPausedMessage } from '../config/index.js';
 import { AppError } from '../utils/errors.js';
 import { log, usd } from '../utils/log.js';
 import type { Brand } from '../types/brand.js';
@@ -79,6 +79,7 @@ export async function placeOrder(brand: Brand, body: PlaceOrderBody): Promise<Or
       createdTime: session.createdTime,
       expirationTime: session.expirationTime,
       redirects: Boolean(redirectUrls),
+      linkedItems: checkoutLinksItems,
     },
     payment: null,
   });

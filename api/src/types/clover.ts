@@ -117,9 +117,14 @@ export interface CheckoutSession {
   expirationTime: string;
 }
 
+/**
+ * A Hosted Checkout line: either a Clover menu item (`itemRefUuid`, Clover takes
+ * its name and price) or a plain line (`name` + `price`). Clover rejects both at once.
+ */
 export interface CheckoutLineItem {
-  name: string;
-  price: number;
+  itemRefUuid?: string;
+  name?: string;
+  price?: number;
   unitQty: number;
   note?: string;
   /** `id` must be one of the merchant's tax rates; Clover builds the paid order from it. */

@@ -1,4 +1,5 @@
 import { rest, ecomm } from './clover/client.js';
+import { extrasPrice } from './checkout.service.js';
 import type { Brand } from '../types/brand.js';
 import type { CloverLineItem, CloverList, CloverPayment, EcommRefund } from '../types/clover.js';
 import type { Order } from '../types/order.js';
@@ -42,7 +43,7 @@ export async function paymentMatchesOrder(brand: Brand, payment: CloverPayment, 
   if (amountGap > AMOUNT_TOLERANCE_CENTS) return false;
   const lines = await rest(brand).all<CloverLineItem>(`/orders/${payment.order.id}/line_items`);
   if (lines.some((l) => l.note?.includes(order.ref))) return true;
-  const want = order.lines.map((l) => `${l.unitPrice}x${l.quantity}`).sort().join();
+  const want = expectedLineShape(order);
   const counts = new Map<number, Map<string, number>>();
   for (const l of lines) {
     const byName = counts.get(l.price) ?? new Map<string, number>();
@@ -51,6 +52,22 @@ export async function paymentMatchesOrder(brand: Brand, payment: CloverPayment, 
   }
   const have = [...counts].flatMap(([price, byName]) => [...byName.values()].map((n) => `${price}x${n}`)).sort().join();
   return want === have;
+}
+
+/**
+ * The lines Clover builds from our checkout, as "unitPrice x quantity" (Clover
+ * splits quantities into separate lines). Menu-linked orders have the item at
+ * its menu price plus, when extras cost money, a separate extras line.
+ */
+export function expectedLineShape(order: Pick<Order, 'lines' | 'checkout'>): string {
+  return order.lines
+    .flatMap((l) => {
+      const extras = extrasPrice(l);
+      if (!order.checkout.linkedItems || extras < 0) return [`${l.unitPrice}x${l.quantity}`];
+      return [`${l.unitPrice - extras}x${l.quantity}`, ...(extras > 0 ? [`${extras}x${l.quantity}`] : [])];
+    })
+    .sort()
+    .join();
 }
 
 /** Ecommerce API view of an order (status, amounts, charges). */

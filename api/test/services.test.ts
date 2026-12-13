@@ -169,3 +169,37 @@ test('printForKitchen sends the Clover order to print and reports failures witho
     globalThis.fetch = realFetch;
   }
 });
+
+test('linked checkout lines use the Clover menu item, with paid extras on their own line', () => {
+  const cart = priceCart(menu, [
+    { itemId: 'TACOS', quantity: 2, modifierIds: ['STK', 'G'], note: 'no onions' },
+    { itemId: 'TACOS', quantity: 1, modifierIds: ['CHK'], note: '' },
+  ]);
+  const lines = toCheckoutLineItems(cart, 'BC-TEST01', true);
+  const tax = [{ id: 'TAX', name: 'Sales Tax', rate: 900_000 }];
+  assert.deepEqual(lines, [
+    // Clover rejects itemRefUuid together with name/price, so the item line has neither.
+    { itemRefUuid: 'TACOS', unitQty: 2, note: 'BC-TEST01 — Steak, Guac — no onions', taxRates: tax },
+    { name: 'Tacos extras: Steak, Guac', price: 450, unitQty: 2, taxRates: tax },
+    { itemRefUuid: 'TACOS', unitQty: 1, note: 'Chicken', taxRates: tax },
+  ]);
+  // Clover charges the menu price plus the extras line: the same subtotal we quoted.
+  assert.equal(2 * 1299 + 2 * 450 + 1299, cart.subtotal);
+
+  const plain = toCheckoutLineItems(cart, 'BC-TEST01', false);
+  assert.equal(plain.length, 2);
+  assert.equal(plain[0]!.name, 'Tacos · Steak · Guac');
+  assert.equal(plain[0]!.price, 1749);
+  assert.equal(plain.some((l) => 'itemRefUuid' in l), false);
+});
+
+test('payment line-shape fallback follows how the checkout lines were sent', async () => {
+  const { expectedLineShape } = await import('../src/services/payment.service.js');
+  const cart = priceCart(menu, [
+    { itemId: 'TACOS', quantity: 2, modifierIds: ['STK', 'G'], note: '' },
+    { itemId: 'TACOS', quantity: 1, modifierIds: ['CHK'], note: '' },
+  ]);
+  const order = (linkedItems: boolean) => ({ lines: cart.lines, checkout: { sessionId: '', href: '', createdTime: '', expirationTime: '', redirects: true, linkedItems } });
+  assert.equal(expectedLineShape(order(true)), ['1299x2', '450x2', '1299x1'].sort().join());
+  assert.equal(expectedLineShape(order(false)), ['1749x2', '1299x1'].sort().join());
+});

@@ -16,6 +16,12 @@ export const port = Number(env.PORT || 4000);
 export const orderingEnabled = (env.ORDERING_ENABLED ?? (sandbox ? 'true' : 'false')) === 'true';
 /** Shown on the order pages (and in refusals) while ordering is off. Change it on Helicarrier, no site deploy needed. */
 export const orderingPausedMessage = (env.ORDERING_PAUSED_MESSAGE || 'Online ordering is paused today, please call us to place an order').trim();
+/**
+ * Build Hosted Checkout lines from the Clover menu items (itemRefUuid), so the
+ * paid order keeps each item's labels and prints at the right kitchen station.
+ * Set CHECKOUT_LINK_ITEMS=false on Helicarrier to fall back to plain lines.
+ */
+export const checkoutLinksItems = (env.CHECKOUT_LINK_ITEMS ?? 'true') !== 'false';
 export const adminToken = env.ADMIN_TOKEN || '';
 export const dataDir = env.DATA_DIR || 'data';
 

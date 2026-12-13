@@ -106,6 +106,8 @@ export interface Order {
     createdTime: string;
     expirationTime: string;
     redirects: boolean;
+    /** Lines were sent as Clover menu items (with a separate line for paid extras). */
+    linkedItems?: boolean;
   };
   payment: OrderPayment | null;
   kitchen?: { labeledAt: string; errors: string[]; print?: { at: string; eventId?: string; state?: string; error?: string } };
